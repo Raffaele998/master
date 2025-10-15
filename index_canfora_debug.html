@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Debug Canfora Tagliata</title>
+
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.132/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.132/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+
+    <style>
+        html, body, #cesiumContainer {
+            width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
+        }
+        #debug {
+            position: absolute; top: 20px; left: 20px;
+            background: rgba(0,0,0,0.8); color: #0f0; padding: 20px;
+            font-family: monospace; font-size: 12px; z-index: 1000;
+            max-width: 400px; border-radius: 8px;
+        }
+        #status { color: #ff0; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+    <div id="cesiumContainer"></div>
+    <div id="debug">
+        <div id="status">Inizializzazione...</div>
+        <div id="info"></div>
+    </div>
+
+    <script>
+        Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI4NjAwZTFkZi02ZjY0LTQyNWMtYmMwNi1jYzE5ODA5NDNhNTUiLCJpZCI6MzM3NjE3LCJpYXQiOjE3NTY4MjYyNzd9.sxJFkInFKmrcdtKefVnkqd7-F03CtBxAJNAoT6hj4Ao';
+
+        const viewer = new Cesium.Viewer('cesiumContainer', {
+            terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+            animation: false,
+            timeline: false,
+            baseLayerPicker: false,
+            geocoder: false,
+            homeButton: false,
+            sceneModePicker: false,
+            navigationHelpButton: false,
+            fullscreenButton: true
+        });
+
+        const statusEl = document.getElementById('status');
+        const infoEl = document.getElementById('info');
+
+        function log(msg) {
+            console.log(msg);
+            infoEl.innerHTML += msg + '<br>';
+        }
+
+        async function loadCanfora() {
+            statusEl.textContent = 'Caricamento tileset...';
+            log('📂 Caricamento: ./converted_3dtiles/3dtiles_canfora_tagliato/tileset.json');
+
+            try {
+                const tileset = await Cesium.Cesium3DTileset.fromUrl(
+                    './converted_3dtiles/3dtiles_canfora_tagliato/tileset.json',
+                    {
+                        debugShowBoundingVolume: true,
+                        debugShowContentBoundingVolume: true,
+                        maximumScreenSpaceError: 16,
+                        maximumMemoryUsage: 2048,
+                        preloadWhenHidden: true,
+                        preloadFlightDestinations: true,
+                        skipLevelOfDetail: false,
+                        immediatelyLoadDesiredLevelOfDetail: true
+                    }
+                );
+
+                viewer.scene.primitives.add(tileset);
+
+                await tileset.readyPromise;
+
+                log('✅ Tileset caricato');
+                log(`📊 Bounding Sphere: ${JSON.stringify(tileset.boundingSphere)}`);
+                log(`📐 Geometric Error: ${tileset.geometricError}`);
+
+                // Estrai coordinate dal bounding sphere
+                const center = tileset.boundingSphere.center;
+                const cartographic = Cesium.Cartographic.fromCartesian(center);
+                const lon = Cesium.Math.toDegrees(cartographic.longitude);
+                const lat = Cesium.Math.toDegrees(cartographic.latitude);
+                const height = cartographic.height;
+
+                log(`🌍 Centro: lon=${lon.toFixed(6)}, lat=${lat.toFixed(6)}, alt=${height.toFixed(2)}m`);
+
+                // Zoom sul tileset
+                statusEl.textContent = 'Zoom in corso...';
+                await viewer.zoomTo(tileset, new Cesium.HeadingPitchRange(
+                    0,
+                    Cesium.Math.toRadians(-30),
+                    100
+                ));
+
+                statusEl.textContent = '✅ Pronto!';
+                log('🎯 Zoom completato');
+
+                // Monitora il caricamento dei tile
+                let loadedTiles = 0;
+                tileset.tileLoad.addEventListener(() => {
+                    loadedTiles++;
+                    if (loadedTiles % 50 === 0) {
+                        log(`📦 Tile caricati: ${loadedTiles}`);
+                        statusEl.textContent = `Caricati ${loadedTiles} tile...`;
+                    }
+                });
+
+                // Forza il caricamento di tutti i tile
+                log('🔄 Forzando caricamento di tutti i tile...');
+                statusEl.textContent = 'Caricamento completo in corso...';
+
+                // Imposta maximumScreenSpaceError a 0 temporaneamente per caricare tutto
+                const originalSSE = tileset.maximumScreenSpaceError;
+                tileset.maximumScreenSpaceError = 0;
+
+                // Aspetta che tutti i tile siano caricati
+                await new Promise(resolve => {
+                    const checkInterval = setInterval(() => {
+                        const stats = tileset.statistics;
+                        log(`📊 Loaded: ${stats.numberOfTilesLoaded}, Processing: ${stats.numberOfTilesProcessing}`);
+
+                        if (stats.numberOfTilesProcessing === 0 && stats.numberOfTilesLoaded > 0) {
+                            clearInterval(checkInterval);
+                            tileset.maximumScreenSpaceError = originalSSE;
+                            log(`✅ Tutti i ${loadedTiles} tile caricati!`);
+                            statusEl.textContent = `✅ ${loadedTiles} tile caricati!`;
+                            resolve();
+                        }
+                    }, 500);
+                });
+
+            } catch (error) {
+                statusEl.textContent = '❌ ERRORE';
+                log(`❌ Errore: ${error.message}`);
+                console.error(error);
+            }
+        }
+
+        loadCanfora();
+    </script>
+</body>
+</html>

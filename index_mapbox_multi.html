@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mapbox 3D - Alberi Madonie</title>
+
+    <script src="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.js"></script>
+    <link href="https://api.mapbox.com/mapbox-gl-js/v3.0.1/mapbox-gl.css" rel="stylesheet">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <style>
+        body { margin: 0; padding: 0; font-family: monospace; }
+        #map { position: absolute; top: 0; bottom: 0; width: 100%; }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            color: #0f0;
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 12px;
+            z-index: 1;
+            max-width: 400px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        #status { color: #ff0; margin-bottom: 5px; font-weight: bold; }
+        #controls {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.9);
+            padding: 15px;
+            border-radius: 8px;
+            z-index: 1;
+        }
+        .tree-btn {
+            display: block;
+            width: 100%;
+            padding: 10px;
+            margin: 5px 0;
+            background: #2a2a2a;
+            color: #fff;
+            border: 2px solid #444;
+            border-radius: 5px;
+            cursor: pointer;
+            font-family: monospace;
+            font-size: 14px;
+            transition: all 0.3s;
+        }
+        .tree-btn:hover {
+            background: #3a3a3a;
+            border-color: #666;
+        }
+        .tree-btn.active {
+            background: #2a5a2a;
+            border-color: #0f0;
+            color: #0f0;
+        }
+        .tree-btn.loading {
+            background: #5a5a2a;
+            border-color: #ff0;
+            color: #ff0;
+        }
+        .tree-info {
+            font-size: 10px;
+            color: #888;
+            margin-top: 3px;
+        }
+    </style>
+</head>
+<body>
+    <div id="map"></div>
+
+    <div id="info">
+        <div id="status">Inizializzazione...</div>
+    </div>
+
+    <div id="controls">
+        <h3 style="color: #0f0; margin-top: 0;">🌳 Alberi</h3>
+        <button class="tree-btn" data-tree="leccio">
+            Leccio Pianozucchi
+            <div class="tree-info">20M punti • 286MB</div>
+        </button>
+        <button class="tree-btn" data-tree="rovere">
+            Rovere Piano Sempria
+            <div class="tree-info">15.7M punti • 224MB</div>
+        </button>
+        <button class="tree-btn" data-tree="roverella">
+            Roverella Piano Sempria
+            <div class="tree-info">20M punti • 286MB</div>
+        </button>
+        <button class="tree-btn" data-tree="sughera">
+            Sughera Geraci
+            <div class="tree-info">13.7M punti • 196MB</div>
+        </button>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+
+        mapboxgl.accessToken = 'pk.eyJ1IjoiaWVsZTk4IiwiYSI6ImNtZ2kyYWg3YzAybG0ybHNmY2R5cmgwNzEifQ.casSG9KfXLyJ-zESIfWlhg';
+
+        const statusEl = document.getElementById('status');
+
+        function log(msg) {
+            console.log(msg);
+        }
+
+        function updateStatus(msg) {
+            statusEl.textContent = msg;
+        }
+
+        // Configurazione alberi (coordinate reali da file LAS)
+        const trees = {
+            leccio: {
+                name: 'Leccio Pianozucchi',
+                file: './cloud_merged_20M.ply',
+                coords: { lng: 13.997929, lat: 37.899037, alt: 1132.65 },
+                altitude: 1132.65 + 43, // Terrain + offset per centro modello (~-43)
+                points: '20M'
+            },
+            rovere: {
+                name: 'Rovere Piano Sempria',
+                file: './rovere_cloud.ply',
+                coords: { lng: 14.068341, lat: 37.901692, alt: 1345.80 },
+                altitude: 1345.80 + 62, // Terrain + offset per centro modello (~-62)
+                points: '15.7M'
+            },
+            roverella: {
+                name: 'Roverella Piano Sempria',
+                file: './roverella_cloud_20M.ply',
+                coords: { lng: 14.069108, lat: 37.902597, alt: 1310.88 },
+                altitude: 1310.88 + 33, // Terrain + offset per centro modello (~-33)
+                points: '20M'
+            },
+            sughera: {
+                name: 'Sughera Geraci',
+                file: './sughera_cloud.ply',
+                coords: { lng: 14.138225, lat: 37.896372, alt: 683.11 },
+                altitude: 683.11 + 67, // Terrain + offset per centro modello (~-67)
+                points: '13.7M'
+            }
+        };
+
+        // Inizializza mappa
+        updateStatus('Caricamento mappa...');
+
+        const map = new mapboxgl.Map({
+            container: 'map',
+            style: 'mapbox://styles/mapbox/satellite-streets-v12',
+            center: [14.050, 37.900],
+            zoom: 13,
+            pitch: 60,
+            bearing: 0,
+            antialias: true
+        });
+
+        let customLayers = {};
+        let loadedTrees = new Set();
+
+        map.on('load', () => {
+            log('✅ Mappa caricata');
+
+            // Aggiungi terreno 3D - DISABILITATO PER TEST
+            // map.addSource('mapbox-dem', {
+            //     'type': 'raster-dem',
+            //     'url': 'mapbox://mapbox.mapbox-terrain-dem-v1',
+            //     'tileSize': 512,
+            //     'maxzoom': 14
+            // });
+            // map.setTerrain({ 'source': 'mapbox-dem', 'exaggeration': 1.0 });
+
+            log('⚠️ Terreno 3D DEM DISABILITATO per test');
+            updateStatus('✅ Pronto - Seleziona un albero (DEM disabilitato)');
+
+            // Setup pulsanti
+            document.querySelectorAll('.tree-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const treeId = btn.dataset.tree;
+
+                    if (loadedTrees.has(treeId)) {
+                        // Rimuovi albero
+                        unloadTree(treeId);
+                        btn.classList.remove('active');
+                        log(`❌ ${trees[treeId].name} rimosso`);
+                    } else {
+                        // Carica albero
+                        btn.classList.add('loading');
+                        loadTree(treeId, btn);
+                    }
+                });
+            });
+        });
+
+        function loadTree(treeId, btn) {
+            const tree = trees[treeId];
+
+            log(`\n========== CARICAMENTO ${tree.name.toUpperCase()} ==========`);
+            updateStatus(`Caricamento ${tree.name}...`);
+
+            const modelOrigin = [tree.coords.lng, tree.coords.lat];
+
+            log(`Coordinate LNG/LAT: ${modelOrigin[0].toFixed(6)}, ${modelOrigin[1].toFixed(6)}`);
+            log(`Altitudine terreno da LAS: ${tree.coords.alt.toFixed(2)}m`);
+
+            // Query dell'altitudine del terreno DEM alla posizione dell'albero
+            let terrainElevation = null;
+            let useDEM = false;
+
+            try {
+                terrainElevation = map.queryTerrainElevation(modelOrigin, { exaggerated: false });
+
+                // Verifica che sia un numero valido
+                if (terrainElevation === null || terrainElevation === undefined || isNaN(terrainElevation)) {
+                    log(`⚠️ DEM non disponibile alla posizione (restituito: ${terrainElevation})`);
+                    log(`📍 Posiziono sulla mappa piatta (quota 0m)`);
+                    terrainElevation = 0;  // Mappa piatta
+                    useDEM = false;
+                } else {
+                    log(`✅ Query DEM riuscita: ${terrainElevation.toFixed(2)}m`);
+                    useDEM = true;
+                }
+            } catch (e) {
+                log(`⚠️ Errore query DEM: ${e.message}`);
+                log(`📍 Posiziono sulla mappa piatta (quota 0m)`);
+                terrainElevation = 0;  // Mappa piatta
+                useDEM = false;
+            }
+
+            // Usiamo l'altitudine del terreno DEM se disponibile, altrimenti quota 0 (mappa piatta)
+            const tempAltitude = terrainElevation;
+
+            const modelAsMercatorCoordinate = mapboxgl.MercatorCoordinate.fromLngLat(
+                modelOrigin,
+                tempAltitude
+            );
+
+            const modelTransform = {
+                translateX: modelAsMercatorCoordinate.x,
+                translateY: modelAsMercatorCoordinate.y,
+                translateZ: modelAsMercatorCoordinate.z,
+                scale: modelAsMercatorCoordinate.meterInMercatorCoordinateUnits()
+            };
+
+            const customLayer = {
+                id: `3d-model-${treeId}`,
+                type: 'custom',
+                renderingMode: '3d',
+                onAdd: function (map, gl) {
+                    this.camera = new THREE.Camera();
+                    this.scene = new THREE.Scene();
+
+                    // Luci
+                    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+                    directionalLight.position.set(0, 70, 100).normalize();
+                    this.scene.add(directionalLight);
+
+                    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+                    this.scene.add(ambientLight);
+
+                    // Carica PLY
+                    const loader = new PLYLoader();
+                    loader.load(
+                        tree.file,
+                        (geometry) => {
+                            log(`\n--- GEOMETRIA CARICATA ---`);
+                            log(`Punti totali: ${tree.points}`);
+
+                            geometry.computeBoundingBox();
+                            const bbox = geometry.boundingBox;
+
+                            log(`\nBounding Box PRIMA rotazione (coordinate PLY originali):`);
+                            log(`  Min X: ${bbox.min.x.toFixed(2)}m, Max X: ${bbox.max.x.toFixed(2)}m`);
+                            log(`  Min Y: ${bbox.min.y.toFixed(2)}m, Max Y: ${bbox.max.y.toFixed(2)}m`);
+                            log(`  Min Z: ${bbox.min.z.toFixed(2)}m, Max Z: ${bbox.max.z.toFixed(2)}m`);
+                            log(`  Range Z (altezza modello): ${(bbox.max.z - bbox.min.z).toFixed(2)}m`);
+
+                            // Crea material per point cloud
+                            const material = new THREE.PointsMaterial({
+                                size: 2.0,
+                                vertexColors: true,
+                                sizeAttenuation: true
+                            });
+
+                            const points = new THREE.Points(geometry, material);
+
+                            // ROTAZIONE PRINCIPALE: Z = 90° (per orientamento Mapbox)
+                            points.rotation.set(0, 0, Math.PI / 2);
+
+                            log(`Rotazione base applicata: X=${(points.rotation.x * 180 / Math.PI).toFixed(0)}°, Y=${(points.rotation.y * 180 / Math.PI).toFixed(0)}°, Z=${(points.rotation.z * 180 / Math.PI).toFixed(0)}°`);
+
+                            // Ricalcola bbox dopo rotazione
+                            points.updateMatrixWorld(true);
+                            const bboxRotated = new THREE.Box3().setFromObject(points);
+
+                            log(`\nBounding Box DOPO rotazione (coordinate scene):`);
+                            log(`  Min X: ${bboxRotated.min.x.toFixed(2)}m, Max X: ${bboxRotated.max.x.toFixed(2)}m`);
+                            log(`  Min Y: ${bboxRotated.min.y.toFixed(2)}m, Max Y: ${bboxRotated.max.y.toFixed(2)}m`);
+                            log(`  Min Z: ${bboxRotated.min.z.toFixed(2)}m, Max Z: ${bboxRotated.max.z.toFixed(2)}m`);
+                            log(`  Punto più basso del modello: ${bboxRotated.min.z.toFixed(2)}m (offset dal centro)`);
+
+                            // CORREZIONE ALTITUDINE:
+                            // Il centro del modello è a quota 0, il punto più basso è a bboxRotated.min.z (negativo)
+                            // NON trasliamo il modello in Three.js, ma aggiustiamo l'altitudine nella trasformazione Mercator
+                            const zOffset = -bboxRotated.min.z;
+
+                            // Aggiorna l'altitudine Mercator sottraendo l'offset
+                            // In questo modo quando Three.js renderizza il centro a 0,
+                            // il punto più basso (che è a bboxRotated.min.z) finirà esattamente sul terreno
+                            const correctedAltitude = terrainElevation - bboxRotated.min.z;
+
+                            log(`\n--- CORREZIONE ALTITUDINE ---`);
+                            log(`Punto più basso modello (dopo tutte le rotazioni): ${bboxRotated.min.z.toFixed(2)}m`);
+                            log(`Altitudine terreno: ${terrainElevation.toFixed(2)}m`);
+                            log(`Offset da applicare: ${(-bboxRotated.min.z).toFixed(2)}m`);
+
+                            const correctedMercator = mapboxgl.MercatorCoordinate.fromLngLat(
+                                modelOrigin,
+                                correctedAltitude
+                            );
+
+                            // Aggiorna la trasformazione
+                            modelTransform.translateZ = correctedMercator.z;
+
+                            log(`Altitudine Mercator finale: ${correctedAltitude.toFixed(2)}m`);
+                            log(`✅ Il punto più basso toccherà il terreno a: ${terrainElevation.toFixed(2)}m`);
+
+                            // DEBUG: Analizza la distribuzione dei punti per capire l'inclinazione
+                            log(`\n--- ANALISI INCLINAZIONE ---`);
+
+                            // Analizza i punti nella geometria RUOTATA (oggetto points)
+                            // Dobbiamo trasformare manualmente i punti con la rotazione applicata
+                            const positions = geometry.attributes.position;
+                            const rotationMatrix = new THREE.Matrix4().makeRotationZ(Math.PI / 2);
+
+                            let minZpoints = [];
+                            const threshold = bboxRotated.min.z + 5; // Punti entro 5m dal punto più basso
+
+                            log(`Threshold Z: ${threshold.toFixed(2)}m (punti entro 5m dal minimo)`);
+                            log(`BBox Min Z (dopo rotazione): ${bboxRotated.min.z.toFixed(2)}m`);
+
+                            // Campiona tutti i punti per trovare quelli più bassi (sample ogni 100 punti per performance)
+                            const sampleRate = Math.max(1, Math.floor(positions.count / 10000));
+                            let sampledCount = 0;
+
+                            for (let i = 0; i < positions.count; i += sampleRate) {
+                                sampledCount++;
+                                const point = new THREE.Vector3(
+                                    positions.getX(i),
+                                    positions.getY(i),
+                                    positions.getZ(i)
+                                );
+
+                                // Applica la rotazione
+                                point.applyMatrix4(rotationMatrix);
+
+                                if (point.z < threshold) {
+                                    minZpoints.push({
+                                        x: point.x,
+                                        y: point.y,
+                                        z: point.z
+                                    });
+                                }
+                            }
+
+                            log(`Punti campionati: ${sampledCount} (rate: 1/${sampleRate})`);
+                            log(`Punti più bassi trovati: ${minZpoints.length}`);
+
+                            if (minZpoints.length > 3) {
+                                // Calcola range X e Y dei punti più bassi
+                                const xValues = minZpoints.map(p => p.x);
+                                const yValues = minZpoints.map(p => p.y);
+                                const zValues = minZpoints.map(p => p.z);
+
+                                const xRange = Math.max(...xValues) - Math.min(...xValues);
+                                const yRange = Math.max(...yValues) - Math.min(...yValues);
+                                const zRange = Math.max(...zValues) - Math.min(...zValues);
+
+                                log(`Range X dei punti bassi: ${xRange.toFixed(2)}m`);
+                                log(`Range Y dei punti bassi: ${yRange.toFixed(2)}m`);
+                                log(`Range Z dei punti bassi: ${zRange.toFixed(2)}m`);
+
+                                if (zRange > 10) {
+                                    log(`⚠️ INCLINAZIONE RILEVATA: Il terreno varia di ${zRange.toFixed(2)}m`);
+                                    log(`⚠️ Il modello potrebbe non essere su terreno piatto o è inclinato`);
+                                } else {
+                                    log(`✅ Terreno relativamente piatto (variazione Z < 10m)`);
+                                }
+
+                                // Calcola l'inclinazione media del piano usando regressione lineare semplice
+                                // Piano: z = ax + by + c
+                                const n = minZpoints.length;
+                                const avgX = xValues.reduce((a,b) => a+b, 0) / n;
+                                const avgY = yValues.reduce((a,b) => a+b, 0) / n;
+                                const avgZ = zValues.reduce((a,b) => a+b, 0) / n;
+
+                                // Calcola pendenza in direzione X e Y
+                                let sumXZ = 0, sumYZ = 0, sumXX = 0, sumYY = 0;
+                                for (let i = 0; i < n; i++) {
+                                    const dx = xValues[i] - avgX;
+                                    const dy = yValues[i] - avgY;
+                                    const dz = zValues[i] - avgZ;
+                                    sumXZ += dx * dz;
+                                    sumYZ += dy * dz;
+                                    sumXX += dx * dx;
+                                    sumYY += dy * dy;
+                                }
+
+                                const slopeX = sumXX > 0 ? sumXZ / sumXX : 0;
+                                const slopeY = sumYY > 0 ? sumYZ / sumYY : 0;
+
+                                const angleX = Math.atan(slopeX) * 180 / Math.PI;
+                                const angleY = Math.atan(slopeY) * 180 / Math.PI;
+
+                                log(`\nInclinazione del piano terra:`);
+                                log(`  Pendenza direzione X: ${(slopeX * 100).toFixed(2)}% (angolo: ${angleX.toFixed(2)}°)`);
+                                log(`  Pendenza direzione Y: ${(slopeY * 100).toFixed(2)}% (angolo: ${angleY.toFixed(2)}°)`);
+
+                                // CORREZIONE AUTOMATICA INCLINAZIONE
+                                const AUTO_CORRECT = true; // Cambia in false per disabilitare
+
+                                if (AUTO_CORRECT && (Math.abs(angleX) > 1 || Math.abs(angleY) > 1)) {
+                                    log(`\n🔧 APPLICAZIONE CORREZIONE INCLINAZIONE:`);
+                                    log(`  Inclinazione rilevata: X=${angleX.toFixed(2)}°, Y=${angleY.toFixed(2)}°`);
+
+                                    // STRATEGIA CORRETTA:
+                                    // 1. Annulla la rotazione Z=90° temporaneamente
+                                    // 2. Applica le correzioni di inclinazione
+                                    // 3. Riapplica la rotazione Z=90°
+
+                                    // Converti angoli in radianti (negativo per compensare l'inclinazione)
+                                    const correctionX = -angleX * Math.PI / 180;
+                                    const correctionY = -angleY * Math.PI / 180;
+
+                                    // Sequenza corretta: prima correggi inclinazione, poi ruota per Mapbox
+                                    // Ordine: X → Y → Z (intrinsic rotations)
+                                    points.rotation.order = 'XYZ';
+                                    points.rotation.set(correctionX, correctionY, Math.PI / 2);
+
+                                    log(`  Applicando rotazioni in ordine XYZ:`);
+                                    log(`    1. Rotazione X: ${correctionX.toFixed(4)} rad (${(correctionX * 180 / Math.PI).toFixed(2)}°) - compensa inclinazione`);
+                                    log(`    2. Rotazione Y: ${correctionY.toFixed(4)} rad (${(correctionY * 180 / Math.PI).toFixed(2)}°) - compensa inclinazione`);
+                                    log(`    3. Rotazione Z: ${(Math.PI / 2).toFixed(4)} rad (90°) - orientamento Mapbox`);
+
+                                    // Ricalcola bbox dopo correzione
+                                    points.updateMatrixWorld(true);
+                                    const bboxCorrected = new THREE.Box3().setFromObject(points);
+
+                                    log(`  BBox dopo correzione:`);
+                                    log(`    Min Z PRIMA: ${bboxRotated.min.z.toFixed(2)}m`);
+                                    log(`    Min Z DOPO: ${bboxCorrected.min.z.toFixed(2)}m`);
+
+                                    if (bboxCorrected.min.z > bboxRotated.min.z) {
+                                        log(`    ✅ Migliorato! (punto più basso è salito)`);
+                                    } else {
+                                        log(`    ⚠️ Peggiorato! Provo ordine diverso...`);
+
+                                        // Prova ordine ZYX
+                                        points.rotation.order = 'ZYX';
+                                        points.rotation.set(correctionX, correctionY, Math.PI / 2);
+                                        points.updateMatrixWorld(true);
+                                        const bboxZYX = new THREE.Box3().setFromObject(points);
+
+                                        log(`    Tentativo con ordine ZYX:`);
+                                        log(`    Min Z: ${bboxZYX.min.z.toFixed(2)}m`);
+
+                                        if (bboxZYX.min.z > bboxCorrected.min.z) {
+                                            log(`    ✅ ZYX è migliore!`);
+                                            bboxCorrected.copy(bboxZYX);
+                                        } else {
+                                            log(`    ⚠️ Nessun miglioramento con ordini diversi`);
+                                        }
+                                    }
+
+                                    // Aggiorna il bbox rotated per i calcoli successivi
+                                    bboxRotated.copy(bboxCorrected);
+                                } else if (!AUTO_CORRECT && (Math.abs(angleX) > 5 || Math.abs(angleY) > 5)) {
+                                    log(`⚠️ Modello significativamente inclinato!`);
+                                    log(`💡 Imposta AUTO_CORRECT = true per correggere automaticamente`);
+                                }
+                            } else {
+                                log(`⚠️ Nessun punto trovato sotto threshold - possibile problema con calcolo bbox`);
+                            }
+
+                            log(`\n--- CALCOLO POSIZIONAMENTO ---`);
+                            if (useDEM) {
+                                log(`✅ Modalità: DEM 3D attivo`);
+                                log(`Terreno DEM alla posizione: ${terrainElevation.toFixed(2)}m`);
+                            } else {
+                                log(`⚠️ Modalità: Mappa piatta (no DEM)`);
+                                log(`Quota base mappa: ${terrainElevation.toFixed(2)}m`);
+                            }
+                            log(`Punto più basso modello: ${bboxRotated.min.z.toFixed(2)}m (relativo al centro)`);
+                            log(`Correzione altitudine applicata: ${bboxRotated.min.z.toFixed(2)}m`);
+                            log(`Altitudine finale base modello: ${correctedAltitude.toFixed(2)}m`);
+                            log(`✅ Il punto più basso del modello sarà a quota: ${terrainElevation.toFixed(2)}m`);
+                            log(`========================================\n`);
+
+                            this.scene.add(points);
+
+                            // DEBUG VISUALE: Aggiungi sfere ai 4 angoli del bounding box per vedere l'orientamento
+                            if (true) { // Cambia in false per disabilitare
+                                const bboxHelper = new THREE.Box3Helper(
+                                    new THREE.Box3(bboxRotated.min, bboxRotated.max),
+                                    0xff0000  // Rosso
+                                );
+                                bboxHelper.position.copy(points.position);
+                                this.scene.add(bboxHelper);
+
+                                // Sfera verde al punto più basso
+                                const groundMarker = new THREE.Mesh(
+                                    new THREE.SphereGeometry(5, 16, 16),
+                                    new THREE.MeshBasicMaterial({ color: 0x00ff00 })
+                                );
+                                groundMarker.position.set(0, 0, 0); // Dovrebbe essere sul terreno
+                                this.scene.add(groundMarker);
+
+                                log(`🔴 Box rosso = bounding box del modello`);
+                                log(`🟢 Sfera verde = punto dove il modello dovrebbe toccare terra (z=0)`);
+                            }
+
+                            btn.classList.remove('loading');
+                            btn.classList.add('active');
+                            loadedTrees.add(treeId);
+
+                            updateStatus(`✅ ${tree.name} caricato`);
+                            map.triggerRepaint();
+
+                            // Zoom sull'albero
+                            map.flyTo({
+                                center: modelOrigin,
+                                zoom: 19,
+                                pitch: 70,
+                                duration: 2000
+                            });
+                        },
+                        (xhr) => {
+                            const percent = (xhr.loaded / xhr.total * 100).toFixed(1);
+                            updateStatus(`${tree.name}: ${percent}%`);
+                        },
+                        (error) => {
+                            log(`❌ Errore ${tree.name}: ${error}`);
+                            updateStatus('❌ Errore caricamento');
+                            btn.classList.remove('loading');
+                        }
+                    );
+
+                    this.map = map;
+                    this.renderer = new THREE.WebGLRenderer({
+                        canvas: map.getCanvas(),
+                        context: gl,
+                        antialias: true
+                    });
+
+                    this.renderer.autoClear = false;
+                },
+                render: function (gl, matrix) {
+                    const m = new THREE.Matrix4().fromArray(matrix);
+
+                    const l = new THREE.Matrix4()
+                        .makeTranslation(
+                            modelTransform.translateX,
+                            modelTransform.translateY,
+                            modelTransform.translateZ
+                        )
+                        .scale(
+                            new THREE.Vector3(
+                                modelTransform.scale,
+                                -modelTransform.scale,
+                                modelTransform.scale
+                            )
+                        );
+
+                    this.camera.projectionMatrix = m.multiply(l);
+                    this.renderer.resetState();
+                    this.renderer.render(this.scene, this.camera);
+                    this.map.triggerRepaint();
+                }
+            };
+
+            // Verifica se il layer esiste già prima di aggiungerlo
+            if (!map.getLayer(`3d-model-${treeId}`)) {
+                map.addLayer(customLayer, 'waterway-label');
+                customLayers[treeId] = customLayer;
+                log(`✅ Layer 3d-model-${treeId} aggiunto alla mappa`);
+            } else {
+                log(`⚠️ Layer 3d-model-${treeId} già esistente, skip aggiunta`);
+            }
+        }
+
+        function unloadTree(treeId) {
+            if (customLayers[treeId]) {
+                map.removeLayer(`3d-model-${treeId}`);
+                delete customLayers[treeId];
+                loadedTrees.delete(treeId);
+            }
+        }
+
+        // Controlli navigazione
+        map.addControl(new mapboxgl.NavigationControl());
+        map.addControl(new mapboxgl.FullscreenControl());
+
+        log('🗺️ Viewer inizializzato');
+    </script>
+</body>
+</html>

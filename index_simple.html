@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cesium Point Cloud Viewer</title>
+
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.132/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.132/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+
+    <style>
+        html, body, #cesiumContainer {
+            width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f172a;
+        }
+
+        #controls {
+            position: absolute; top: 20px; left: 20px;
+            background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(20px);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            padding: 20px; border-radius: 12px; z-index: 1000;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); min-width: 280px;
+        }
+
+        #controls h3 {
+            margin: 0 0 15px 0; color: #f1f5f9; font-size: 16px; font-weight: 600;
+        }
+
+        .button-group {
+            display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0;
+        }
+
+        .btn {
+            padding: 10px 14px; background: linear-gradient(135deg, #3b82f6, #1e40af);
+            color: white; border: none; border-radius: 6px; cursor: pointer;
+            font-weight: 500; font-size: 13px; transition: all 0.3s ease;
+            box-shadow: 0 3px 8px rgba(59, 130, 246, 0.2);
+            flex: 1; min-width: 90px;
+        }
+
+        .btn:hover {
+            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+            transform: translateY(-2px); box-shadow: 0 6px 16px rgba(59, 130, 246, 0.4);
+        }
+
+        .btn-terrain {
+            background: linear-gradient(135deg, #f59e0b, #d97706);
+        }
+
+        .btn-terrain:hover {
+            background: linear-gradient(135deg, #d97706, #b45309);
+        }
+
+        .btn-pointcloud {
+            background: linear-gradient(135deg, #10b981, #059669);
+        }
+
+        .btn-pointcloud:hover {
+            background: linear-gradient(135deg, #059669, #047857);
+        }
+
+        #status {
+            position: absolute; top: 20px; right: 20px;
+            background: rgba(16, 185, 129, 0.95); color: white;
+            padding: 12px 20px; border-radius: 8px; font-size: 14px; font-weight: 600;
+            box-shadow: 0 4px 20px rgba(16, 185, 129, 0.3); transition: all 0.3s ease;
+        }
+
+        #info {
+            position: absolute; bottom: 20px; right: 20px;
+            background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(148, 163, 184, 0.2);
+            color: #f1f5f9; padding: 15px; border-radius: 8px; font-size: 12px;
+            font-family: 'Courier New', monospace; min-width: 220px;
+        }
+    </style>
+</head>
+<body>
+    <div id="cesiumContainer"></div>
+
+    <div id="controls">
+        <h3>Controlli</h3>
+
+        <div class="button-group">
+            <button class="btn btn-pointcloud" onclick="goToPointCloud()">Vista Entrambi</button>
+            <button class="btn btn-pointcloud" onclick="goToGinkgo()">Ginkgo</button>
+            <button class="btn btn-pointcloud" onclick="goToRovere()">Rovere</button>
+        </div>
+    </div>
+
+    <div id="status">Inizializzazione...</div>
+
+    <div id="info">
+        <div><strong>Altitudine:</strong> <span id="altitude">-</span></div>
+        <div><strong>Terrain:</strong> <span id="terrainStatus">DEM Italia</span></div>
+        <div><strong>Point Cloud:</strong> <span id="pointcloudStatus">Caricato</span></div>
+    </div>
+
+    <script>
+        // Token Cesium Ion
+        Cesium.Ion.defaultAccessToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI4NjAwZTFkZi02ZjY0LTQyNWMtYmMwNi1jYzE5ODA5NDNhNTUiLCJpZCI6MzM3NjE3LCJpYXQiOjE3NTY4MjYyNzd9.sxJFkInFKmrcdtKefVnkqd7-F03CtBxAJNAoT6hj4Ao';
+
+        // Inizializza viewer in modalità 3D
+        const viewer = new Cesium.Viewer('cesiumContainer', {
+            sceneMode: Cesium.SceneMode.SCENE3D,  // Forza modalità 3D
+            terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+            animation: false,
+            timeline: false,
+            geocoder: false,
+            homeButton: false,
+            sceneModePicker: false,
+            baseLayerPicker: true,
+            navigationHelpButton: false,
+            fullscreenButton: true,
+            vrButton: false,
+            requestRenderMode: true,
+            maximumRenderTimeChange: Infinity
+        });
+
+        // Variabili globali
+        let tilesetGinkgo = null;
+        let tilesetRovere = null;
+        let currentHeightGinkgo = 0.0;
+        let currentHeightRovere = 0.0;
+
+        // Riferimenti elementi DOM
+        const statusEl = document.getElementById('status');
+        const altitudeEl = document.getElementById('altitude');
+        const terrainStatusEl = document.getElementById('terrainStatus');
+        const pointcloudStatusEl = document.getElementById('pointcloudStatus');
+
+        // Carica i tileset 3D (Ginkgo e Canfora)
+        async function loadTilesets() {
+            statusEl.textContent = 'Caricamento Point Clouds...';
+
+            try {
+                // Carica Ginkgo
+                statusEl.textContent = 'Caricamento Ginkgo...';
+                const tilesetOptionsGinkgo = {
+                    debugShowBoundingVolume: false,
+                    debugShowContentBoundingVolume: false,
+                    debugShowViewerRequestVolume: false,
+                    debugShowGeometricError: false,
+                    maximumScreenSpaceError: 64,  // Riduce tile caricati del 50-70%
+                    skipLevelOfDetail: true,
+                    baseScreenSpaceError: 1024,
+                    skipScreenSpaceErrorFactor: 16
+                };
+
+                tilesetGinkgo = await Cesium.Cesium3DTileset.fromUrl('./output_tileset_ginko/tileset.json', tilesetOptionsGinkgo);
+
+                if (tilesetGinkgo) {
+                    // Coordinate Ginkgo: 41.239594°N, 14.338590°E
+                    currentHeightGinkgo = 0.0;
+
+                    // Sostituisci la trasformazione UTM con coordinate geografiche
+                    tilesetGinkgo.modelMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(
+                        Cesium.Cartesian3.fromDegrees(14.338590, 41.239594, currentHeightGinkgo)
+                    );
+
+                    if (tilesetGinkgo.root && tilesetGinkgo.root.transform) {
+                        tilesetGinkgo.root.transform = Cesium.Matrix4.IDENTITY;
+                    }
+
+                    viewer.scene.primitives.add(tilesetGinkgo);
+                    tilesetGinkgo.clippingPlanes = undefined;
+                    tilesetGinkgo.show = true;
+
+                    console.log('Ginkgo caricato:', 14.338590, 41.239594, currentHeightGinkgo);
+                }
+
+                // Carica Rovere
+                statusEl.textContent = 'Caricamento Rovere...';
+                const tilesetOptionsRovere = {
+                    debugShowBoundingVolume: false,
+                    debugShowContentBoundingVolume: false,
+                    debugShowViewerRequestVolume: false,
+                    debugShowGeometricError: false,
+                    maximumScreenSpaceError: 64,
+                    skipLevelOfDetail: true,
+                    baseScreenSpaceError: 1024,
+                    skipScreenSpaceErrorFactor: 16
+                };
+
+                tilesetRovere = await Cesium.Cesium3DTileset.fromUrl('./rovere_terra_pnts/tileset.json', tilesetOptionsRovere);
+
+                if (tilesetRovere) {
+                    await tilesetRovere.readyPromise;
+
+                    // Il rovere è già in coordinate ECEF nel tileset, non serve trasformazione
+                    viewer.scene.primitives.add(tilesetRovere);
+                    tilesetRovere.clippingPlanes = undefined;
+                    tilesetRovere.show = true;
+
+                    // Coordinate rovere dal tileset: 37.901226°N, 14.068341°E, alt ~1305m
+                    console.log('Rovere caricato: 14.068341, 37.901226, 1305m');
+                }
+
+                if (tilesetGinkgo && tilesetRovere) {
+                    pointcloudStatusEl.textContent = 'Ginkgo + Rovere';
+                    statusEl.textContent = 'Caricamento completato!';
+                    statusEl.style.background = 'rgba(16, 185, 129, 0.95)';
+
+                    // Regola automaticamente l'altezza degli alberi sul DEM
+                    await adjustPointCloudsToTerrain();
+
+                    // Centra la vista su entrambi gli alberi (calcolo punto medio tra le coordinate)
+                    const midLat = (41.239594 + 37.901226) / 2;  // Ginkgo + Rovere
+                    const midLon = (14.338590 + 14.068341) / 2;
+                    await viewer.camera.flyTo({
+                        destination: Cesium.Cartesian3.fromDegrees(midLon, midLat, 25000.0),
+                        orientation: {
+                            heading: Cesium.Math.toRadians(0),
+                            pitch: Cesium.Math.toRadians(-45),
+                            roll: 0
+                        },
+                        duration: 3.0
+                    });
+
+                    setTimeout(() => {
+                        statusEl.style.background = '';
+                        statusEl.textContent = 'Pronto';
+                    }, 3000);
+
+                    console.log('Entrambi i tileset caricati con successo');
+                } else {
+                    throw new Error('Uno o più tileset non sono stati caricati');
+                }
+            } catch (error) {
+                console.error('Errore caricamento tileset:', error);
+                statusEl.textContent = 'Errore caricamento Point Clouds';
+                statusEl.style.background = 'rgba(239, 68, 68, 0.95)';
+                pointcloudStatusEl.textContent = 'Errore';
+
+                setTimeout(() => {
+                    statusEl.style.background = '';
+                    statusEl.textContent = 'Errore';
+                }, 3000);
+            }
+        }
+
+        // Funzione per regolare i point cloud all'altezza del terreno
+        async function adjustPointCloudsToTerrain() {
+            statusEl.textContent = 'Regolazione altezza terreno...';
+
+            try {
+                const positions = [];
+                if (tilesetGinkgo) positions.push(Cesium.Cartographic.fromDegrees(14.338590, 41.239594));
+
+                const terrainHeights = await Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, positions);
+
+                let adjustedCount = 0;
+
+                if (tilesetGinkgo && terrainHeights[0] && terrainHeights[0].height !== undefined) {
+                    const terrainHeight = terrainHeights[0].height;
+                    // Offset per compensare l'origine del modello (metà altezza bounding box)
+                    currentHeightGinkgo = terrainHeight + 13.789;
+
+                    tilesetGinkgo.modelMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(
+                        Cesium.Cartesian3.fromDegrees(14.338590, 41.239594, currentHeightGinkgo)
+                    );
+
+                    console.log('Ginkgo - Terreno:', terrainHeight, 'Posizionato a:', currentHeightGinkgo);
+                    adjustedCount++;
+                }
+
+                // Il rovere è già posizionato correttamente in ECEF, non serve regolazione
+
+                statusEl.textContent = `${adjustedCount} alberi regolati su terreno`;
+            } catch (error) {
+                console.error('Errore regolazione terreno:', error);
+                statusEl.textContent = 'Errore regolazione terreno';
+            }
+        }
+
+        // Funzioni navigazione
+        async function goToWorld() {
+            await viewer.camera.flyTo({
+                destination: Cesium.Cartesian3.fromDegrees(12.0, 45.0, 15000000),
+                duration: 3.0
+            });
+        }
+
+        async function goToItalia() {
+            await viewer.camera.flyTo({
+                destination: Cesium.Cartesian3.fromDegrees(12.0, 42.0, 1500000),
+                orientation: {
+                    heading: Cesium.Math.toRadians(0),
+                    pitch: Cesium.Math.toRadians(-45),
+                    roll: 0
+                },
+                duration: 3.0
+            });
+        }
+
+        async function goToPointCloud() {
+            if (tilesetGinkgo && tilesetRovere) {
+                // Vista che inquadra entrambi gli alberi (distanti ~370 km)
+                const midLat = (41.239594 + 37.901226) / 2;
+                const midLon = (14.338590 + 14.068341) / 2;
+                await viewer.camera.flyTo({
+                    destination: Cesium.Cartesian3.fromDegrees(midLon, midLat, 250000.0),  // Vista più alta per vedere entrambi
+                    orientation: {
+                        heading: Cesium.Math.toRadians(0),
+                        pitch: Cesium.Math.toRadians(-45),
+                        roll: 0
+                    },
+                    duration: 2.0
+                });
+            } else if (tilesetGinkgo) {
+                await viewer.zoomTo(tilesetGinkgo);
+            } else if (tilesetRovere) {
+                await viewer.zoomTo(tilesetRovere);
+            }
+        }
+
+        async function goToGinkgo() {
+            if (tilesetGinkgo) {
+                await viewer.camera.flyTo({
+                    destination: Cesium.Cartesian3.fromDegrees(14.338590, 41.239594, 150.0),
+                    orientation: {
+                        heading: Cesium.Math.toRadians(0),
+                        pitch: Cesium.Math.toRadians(-30),
+                        roll: 0
+                    },
+                    duration: 2.0
+                });
+            }
+        }
+
+        async function goToRovere() {
+            if (tilesetRovere) {
+                await viewer.camera.flyTo({
+                    destination: Cesium.Cartesian3.fromDegrees(14.068341, 37.901226, 1450.0),
+                    orientation: {
+                        heading: Cesium.Math.toRadians(0),
+                        pitch: Cesium.Math.toRadians(-30),
+                        roll: 0
+                    },
+                    duration: 2.0
+                });
+            }
+        }
+
+        // Monitoraggio camera
+        viewer.camera.changed.addEventListener(() => {
+            const altitude = viewer.camera.positionCartographic?.height || 0;
+            altitudeEl.textContent = formatAltitude(altitude);
+        });
+
+        function formatAltitude(meters) {
+            if (meters > 1000000) {
+                return `${(meters / 1000000).toFixed(1)}M km`;
+            } else if (meters > 1000) {
+                return `${(meters / 1000).toFixed(1)}k km`;
+            } else {
+                return `${meters.toFixed(0)} m`;
+            }
+        }
+
+        // Inizializzazione - vista centrata direttamente sull'albero in 3D
+        viewer.camera.setView({
+            destination: Cesium.Cartesian3.fromDegrees(14.338590, 41.239594, 200.0),
+            orientation: {
+                heading: 0.0,
+                pitch: Cesium.Math.toRadians(-45),
+                roll: 0.0
+            }
+        });
+
+        // Inizializza tutto
+        async function init() {
+            statusEl.textContent = 'Caricamento DEM Italia...';
+
+            // Carica il DEM Italia
+            const terrainProvider = await Cesium.CesiumTerrainProvider.fromUrl(
+                Cesium.IonResource.fromAssetId(1),
+                {
+                    requestWaterMask: true,
+                    requestVertexNormals: true
+                }
+            );
+
+            viewer.terrainProvider = terrainProvider;
+            viewer.scene.globe.depthTestAgainstTerrain = true;
+            viewer.scene.globe.enableLighting = true;
+
+            terrainStatusEl.textContent = 'DEM Italia';
+            console.log('DEM Italia caricato');
+
+            // Carica i tileset
+            await loadTilesets();
+        }
+
+        // Avvia inizializzazione
+        setTimeout(() => {
+            init();
+        }, 1000);
+
+        console.log('Cesium Point Cloud Viewer inizializzato');
+
+    </script>
+</body>
+</html>

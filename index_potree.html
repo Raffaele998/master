@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="utf-8">
+    <title>Potree Viewer - Alberi Madonie</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Potree -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/potree-core@1.0.3/build/potree/potree.css">
+    <script src="https://cdn.jsdelivr.net/npm/potree-core@1.0.3/libs/jquery/jquery-3.1.1.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/potree-core@1.0.3/libs/spectrum/spectrum.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/potree-core@1.0.3/libs/three.js/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/potree-core@1.0.3/build/potree/potree.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+
+        #potree_render_area {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(#87CEEB, #E0F6FF);
+        }
+
+        #potree_sidebar_container {
+            position: absolute;
+            right: 10px;
+            top: 10px;
+            width: 350px;
+            max-height: calc(100% - 20px);
+            background: rgba(0, 0, 0, 0.85);
+            border-radius: 8px;
+            padding: 15px;
+            color: #fff;
+            overflow-y: auto;
+            z-index: 100;
+        }
+
+        #info {
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid #444;
+        }
+
+        #status {
+            color: #ffeb3b;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+
+        #log {
+            font-size: 11px;
+            color: #0f0;
+            font-family: monospace;
+            max-height: 150px;
+            overflow-y: auto;
+            margin-top: 10px;
+        }
+
+        h3 {
+            margin-top: 0;
+            color: #0f0;
+            font-size: 18px;
+        }
+
+        .tree-btn {
+            display: block;
+            width: 100%;
+            padding: 12px;
+            margin: 8px 0;
+            background: #2a2a2a;
+            color: #fff;
+            border: 2px solid #444;
+            border-radius: 6px;
+            cursor: pointer;
+            font-family: 'Segoe UI', sans-serif;
+            font-size: 14px;
+            transition: all 0.3s;
+            text-align: left;
+        }
+
+        .tree-btn:hover {
+            background: #3a3a3a;
+            border-color: #666;
+            transform: translateX(2px);
+        }
+
+        .tree-btn.active {
+            background: #2a5a2a;
+            border-color: #0f0;
+            color: #0f0;
+        }
+
+        .tree-btn.loading {
+            background: #5a5a2a;
+            border-color: #ff0;
+            color: #ff0;
+        }
+
+        .tree-info {
+            font-size: 11px;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        .controls {
+            margin-top: 20px;
+            padding-top: 15px;
+            border-top: 1px solid #444;
+        }
+
+        .control-label {
+            color: #aaa;
+            font-size: 12px;
+            margin-bottom: 5px;
+        }
+
+        .slider {
+            width: 100%;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="potree_render_area"></div>
+
+    <div id="potree_sidebar_container">
+        <div id="info">
+            <h3>🌳 Potree Viewer</h3>
+            <div id="status">Inizializzazione...</div>
+            <div id="log"></div>
+        </div>
+
+        <div>
+            <h4 style="color: #0f0; margin-bottom: 10px;">Alberi Disponibili</h4>
+            <button class="tree-btn" data-tree="leccio" data-file="./cloud_merged.ply">
+                Leccio Pianozucchi
+                <div class="tree-info">40.6M punti • 582MB • Full Quality</div>
+            </button>
+            <button class="tree-btn" data-tree="rovere" data-file="./rovere_cloud.ply">
+                Rovere Piano Sempria
+                <div class="tree-info">15.7M punti • 224MB • Full Quality</div>
+            </button>
+            <button class="tree-btn" data-tree="roverella" data-file="./roverella_cloud_20M.ply">
+                Roverella Piano Sempria
+                <div class="tree-info">20M punti • 286MB • 38% Sampled</div>
+            </button>
+            <button class="tree-btn" data-tree="sughera" data-file="./sughera_cloud.ply">
+                Sughera Geraci
+                <div class="tree-info">13.7M punti • 196MB • Full Quality</div>
+            </button>
+        </div>
+
+        <div class="controls">
+            <div class="control-label">Point Size</div>
+            <input type="range" class="slider" id="pointSizeSlider" min="0.1" max="3" step="0.1" value="1">
+
+            <div class="control-label" style="margin-top: 15px;">Point Budget (performance)</div>
+            <input type="range" class="slider" id="pointBudgetSlider" min="1000000" max="10000000" step="1000000" value="5000000">
+        </div>
+    </div>
+
+    <script>
+        let viewer;
+        let loadedClouds = {};
+        const statusEl = document.getElementById('status');
+        const logEl = document.getElementById('log');
+
+        function log(msg) {
+            console.log(msg);
+            logEl.innerHTML += msg + '<br>';
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        // Inizializza Potree
+        window.viewer = viewer = new Potree.Viewer(document.getElementById("potree_render_area"));
+
+        viewer.setEDLEnabled(true);
+        viewer.setFOV(60);
+        viewer.setPointBudget(5_000_000);
+        viewer.setMinNodeSize(0);
+        viewer.loadSettingsFromURL();
+
+        // Skybox
+        viewer.setBackground("gradient");
+
+        // Controli
+        viewer.setControls(viewer.orbitControls);
+
+        log('✅ Potree inizializzato');
+        statusEl.textContent = '✅ Pronto - Seleziona un albero';
+
+        // Setup pulsanti
+        document.querySelectorAll('.tree-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const treeId = btn.dataset.tree;
+                const file = btn.dataset.file;
+
+                if (loadedClouds[treeId]) {
+                    // Rimuovi
+                    viewer.scene.scene.remove(loadedClouds[treeId]);
+                    delete loadedClouds[treeId];
+                    btn.classList.remove('active');
+                    log(`❌ ${treeId} rimosso`);
+                } else {
+                    // Carica
+                    btn.classList.add('loading');
+                    statusEl.textContent = `Caricamento ${treeId}...`;
+                    log(`📂 Caricamento ${file}...`);
+
+                    try {
+                        // Nota: Potree standard non supporta PLY diretto
+                        // Dobbiamo convertire prima o usare un loader custom
+                        log(`⚠️ Potree richiede formato convertito (.cloud.js o octree)`);
+                        log(`💡 Per caricare PLY usa il viewer Three.js o converti con PotreeConverter`);
+                        btn.classList.remove('loading');
+                        statusEl.textContent = '⚠️ Formato non supportato';
+                    } catch (error) {
+                        log(`❌ Errore: ${error.message}`);
+                        btn.classList.remove('loading');
+                        statusEl.textContent = '❌ Errore caricamento';
+                    }
+                }
+            });
+        });
+
+        // Controls
+        document.getElementById('pointSizeSlider').addEventListener('input', (e) => {
+            viewer.setPointSize(parseFloat(e.target.value));
+        });
+
+        document.getElementById('pointBudgetSlider').addEventListener('input', (e) => {
+            viewer.setPointBudget(parseInt(e.target.value));
+            log(`Point budget: ${(parseInt(e.target.value) / 1000000).toFixed(1)}M`);
+        });
+
+        log('🎮 Controlli pronti');
+        log('💡 NOTA: Potree richiede file convertiti (.cloud.js)');
+        log('💡 Per visualizzare PLY usa Three.js viewer o converti prima');
+    </script>
+</body>
+</html>
